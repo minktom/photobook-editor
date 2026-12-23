@@ -80,8 +80,8 @@ header .sp{flex:1}header .g{display:flex;gap:6px}
 .spread{position:relative;width:calc(var(--mm)*var(--w));height:calc(var(--mm)*var(--h));box-shadow:0 1px 2px #0005,0 12px 30px #0003}
 .pg{position:absolute;top:0;height:100%;overflow:hidden}
 .fr{position:absolute;overflow:hidden;padding:0;border:0;min-height:0;border-radius:0;background:none;display:block}
-#stage .fr{cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
-#stage .fr.e{background:#8883;outline:1px dashed #777;outline-offset:-1px;color:#444;font-size:14px}
+#stage .fr{touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#stage .fr.e{cursor:pointer;background:#8883;outline:1px dashed #777;outline-offset:-1px;color:#444;font-size:14px}
 .strip .fr.e{background:#8883}
 .fr img{position:absolute;pointer-events:none;max-width:none;display:block}
 #stage .fr.sel{outline:3px solid #e8321d;outline-offset:-3px;z-index:2}#stage .fr.sel::after{content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 3px #e8321d}
@@ -98,7 +98,7 @@ header .sp{flex:1}header .g{display:flex;gap:6px}
 </style>
 <main id="mid">
 <div id="stage"></div>
-<div id="bar"><p id="hint">Drag photos onto a frame. Drag between frames to swap.</p>
+<div id="bar"><p id="hint">Drag a photo inside its frame to choose the crop. Drag it to another frame to swap.</p>
 <div id="fbar" hidden><label>Zoom <input id="zoom" type="range" min="1" max="4" step="0.01"></label><button id="crop" aria-pressed="false">Move crop</button><button id="rot">Rotate</button><button id="fit" aria-pressed="false">Show whole photo</button><button id="rem">Remove</button></div></div>
 </main>
 
@@ -316,7 +316,7 @@ function buttons(){
  $('pAdd').textContent=pair?'Add spread':'Add page';$('pDup').disabled=!inn;$('pDel').disabled=!inn||units().length<=3;$('pSwap').hidden=!pair;$('pSwap').disabled=!inn||isSpan(u);$('pUp').disabled=!inn||cur<2;$('pDown').disabled=!inn||cur>=last;
  const p=sel&&pageById(sel.page),s=p&&p.slots[sel.i],ph=s&&P.get(s.p);
  $('fbar').hidden=!ph;$('hint').hidden=!!ph;
- $('hint').textContent=sel?'Pick a photo from the tray for this frame.':'Drag photos onto a frame. Drag between frames to swap.';
+ $('hint').textContent=sel?'Pick a photo from the tray for this frame.':'Drag a photo inside its frame to choose the crop. Drag it to another frame to swap.';
  if(ph){setV('zoom',s.z);$('crop').setAttribute('aria-pressed',crop);$('fit').setAttribute('aria-pressed',s.fit)}
 }
 function layoutPane(){
@@ -445,28 +445,37 @@ const clearOver=()=>document.querySelectorAll('.over,.before,.after').forEach(e=
 addEventListener('pointerdown',e=>{if(e.button)return;const s=e.target.closest('[data-photo],[data-slot],[data-unit]');if(!s)return;
  const pg=s.closest('[data-page]')?.dataset.page;let d;
  if(s.dataset.photo)d={k:'photo',id:s.dataset.photo};
- else if(s.dataset.slot!=null){const i=+s.dataset.slot,q=pageById(pg).slots[i];if(!q)return;if(crop&&sel&&sel.page===pg&&sel.i===i)d={k:'pan',s:q,r:layers(unit()).find(l=>l.page.id===pg).frames[i],on:true,snap:snap(),x0:q.x,y0:q.y};else d={k:'slot',page:pg,i,id:q.p}}
+ else if(s.dataset.slot!=null){const i=+s.dataset.slot,q=pageById(pg).slots[i];if(!q)return;const f=layers(unit()).find(l=>l.page.id===pg).frames[i],b=place(q,P.get(q.p),f[2],f[3]),lock=!!(crop&&sel&&sel.page===pg&&sel.i===i);d={k:'slot',page:pg,i,id:q.p,s:q,f,lock,can:lock||b.w-f[2]>.3||b.h-f[3]>.3,snap:snap(),x0:q.x,y0:q.y}}
  else{const u=units()[+s.dataset.unit];if(u.k!=='inner')return;d={k:'unit',u:+s.dataset.unit}}
  D={...d,x:e.clientX,y:e.clientY,el:s,pid:e.pointerId,touch:e.pointerType==='touch'};
- if(D.touch&&!D.on)D.t=setTimeout(()=>{if(D)begin(D.x,D.y)},260);
+ if(D.touch&&D.k!=='slot')D.t=setTimeout(()=>{if(D)begin(D.x,D.y)},260);
 });
-function begin(x,y){if(D.k==='pan')return;D.on=true;document.body.classList.add('drag');
+// inside its frame a photo slides under the crop; 40px outside it is picked up for a swap
+function slide(x,y){const{s,f}=D,ph=P.get(s.p),k=parseFloat($('stage').firstElementChild.style.getPropertyValue('--mm')),b=place(s,ph,f[2],f[3]),ox=(b.w-f[2])/2,oy=(b.h-f[3])/2;
+ if(ox>.01)s.x=clamp(D.x0+(x-D.x)/k/ox,-1,1);if(oy>.01)s.y=clamp(D.y0+(y-D.y)/k/oy,-1,1);
+ const n=place(s,ph,f[2],f[3]),q=s.r%2,im=D.el.querySelector('img');im.style.left=mm(n.x+(n.w-(q?n.h:n.w))/2);im.style.top=mm(n.y+(n.h-(q?n.w:n.h))/2)}
+const outside=(x,y)=>{const r=D.el.getBoundingClientRect();return Math.max(r.left-x,x-r.right,r.top-y,y-r.bottom)};
+function begin(x,y){D.on=true;D.pan=false;document.body.classList.add('drag');
  if(D.k==='unit'){ghost=D.el.querySelector('.spread').cloneNode(true);ghost.style.setProperty('--mm',D.el.style.getPropertyValue('--mm'))}else{ghost=new Image();ghost.src=P.get(D.id).thumb}
  ghost.id='ghost';document.body.append(ghost);move(x,y)}
 function move(x,y){
- if(D.k==='pan'){const ph=P.get(D.s.p),b=place(D.s,ph,D.r[2],D.r[3]),k=parseFloat($('stage').firstElementChild.style.getPropertyValue('--mm')),ox=(b.w-D.r[2])/2,oy=(b.h-D.r[3])/2;
-  if(ox>.01)D.s.x=clamp(D.x0+(x-D.x)/k/ox,-1,1);if(oy>.01)D.s.y=clamp(D.y0+(y-D.y)/k/oy,-1,1);D.moved=true;stage();return}
+ if(D.k==='slot'&&D.can){const o=outside(x,y);
+  if(!D.pan&&ghost&&o<0){ghost.remove();ghost=null;clearOver();document.body.classList.remove('drag');D.pan=true;D.el.classList.add('crop')}
+  if(D.pan){if(D.lock||o<40)return slide(x,y);D.el.classList.remove('crop');return begin(x,y)}}
  ghost.style.transform=`translate(${x+10}px,${y+10}px)`;clearOver();const o=under(x,y),sr=$('strip').getBoundingClientRect();
  if(y>sr.top&&y<sr.bottom){if(x<sr.left+50)$('strip').scrollLeft-=14;if(x>sr.right-50)$('strip').scrollLeft+=14}
  if(D.k==='unit'){if(o.unit){const i=+o.unit.dataset.unit,r=o.unit.getBoundingClientRect(),n=units().length;D.to=clamp(x<r.left+r.width/2?i:i+1,1,n-1);const c=$('strip').children;(D.to<n?c[D.to]:c[n-1]).classList.add('before')}else D.to=null;return}
  (o.slot||o.pg||(D.k==='slot'&&o.tray)||null)?.classList.add('over')}
 addEventListener('pointermove',e=>{if(!D||e.pointerId!==D.pid)return;const far=Math.hypot(e.clientX-D.x,e.clientY-D.y);
- if(!D.on){if(D.touch){if(far>10){clearTimeout(D.t);D=null}return}if(far<5)return;begin(e.clientX,e.clientY)}move(e.clientX,e.clientY)});
+ if(!D.on){if(D.touch&&D.k!=='slot'){if(far>10){clearTimeout(D.t);D=null}return}if(far<(D.touch?8:5))return;if(D.can){D.on=D.pan=true;D.el.classList.add('crop')}else begin(e.clientX,e.clientY)}move(e.clientX,e.clientY)});
 addEventListener('touchmove',e=>{if(D&&D.on)e.preventDefault()},{passive:false});
 addEventListener('contextmenu',e=>{if(D&&D.touch)e.preventDefault()});
 function endDrag(e,drop){if(!D||e.pointerId!==D.pid)return;clearTimeout(D.t);const d=D;D=null;
- if(d.k==='pan'){if(d.moved){undo.push(d.snap);redo=[];key=null;quiet=true;setTimeout(()=>quiet=false);buttons();save()}return}
- if(!d.on)return;quiet=true;setTimeout(()=>quiet=false);const o=drop?under(e.clientX,e.clientY):{};ghost?.remove();ghost=null;document.body.classList.remove('drag');clearOver();if(!drop)return;
+ if(!d.on)return;quiet=true;setTimeout(()=>quiet=false);const o=drop?under(e.clientX,e.clientY):{};ghost?.remove();ghost=null;document.body.classList.remove('drag');clearOver();
+ if(d.k==='slot'){const x=d.s.x,y=d.s.y,same=o.slot?o.slot.dataset.slot==d.i&&o.pg.dataset.page===d.page:!o.tray&&(!o.pg||o.pg.dataset.page===d.page);
+  d.s.x=d.x0;d.s.y=d.y0;if(!drop)return render();
+  if(d.pan||same){if(!d.can)return;commit(()=>{d.s.x=x;d.s.y=y;focusSide(d.page);if(!(sel&&sel.page===d.page&&sel.i===d.i))crop=false;sel={page:d.page,i:d.i}});return}}
+ if(!drop)return;
  if(d.k==='unit'){if(d.to!=null&&d.to!==d.u&&d.to!==d.u+1)moveUnit(d.u,d.to>d.u?d.to-1:d.to);return}
  const pid=o.pg?.dataset.page;
  if(o.slot){const i=+o.slot.dataset.slot;if(d.k==='slot'&&d.page===pid&&d.i===i)return;
@@ -500,7 +509,7 @@ $('stage').ondblclick=e=>{if(selSlot()&&e.target.closest('[data-slot]')){crop=tr
 const selSlot=()=>sel&&pageById(sel.page)?.slots[sel.i];
 $('stage').addEventListener('wheel',e=>{const s=selSlot();if(!crop||!s)return;e.preventDefault();live('z'+sel.page+sel.i,()=>s.z=clamp(s.z*Math.exp(-e.deltaY/600),1,4))},{passive:false});
 $('zoom').oninput=e=>{const s=selSlot();if(s)live('z'+sel.page+sel.i,()=>s.z=+e.target.value)};
-$('crop').onclick=()=>{crop=!crop;const s=selSlot();if(crop&&s){const l=layers(unit()).find(l=>l.page.id===sel.page).frames[sel.i],b=place(s,P.get(s.p),l[2],l[3]);if(b.w-l[2]<.5&&b.h-l[3]<.5)toast('Zoom in first, then drag the photo inside its frame.')}stage();buttons()};
+$('crop').onclick=()=>{crop=!crop;const s=selSlot();if(crop&&s){const l=layers(unit()).find(l=>l.page.id===sel.page).frames[sel.i],b=place(s,P.get(s.p),l[2],l[3]);if(b.w-l[2]<.5&&b.h-l[3]<.5)toast('This photo fits its frame exactly. Zoom in to move it.')}stage();buttons()};
 $('rot').onclick=()=>commit(()=>{const s=selSlot();s.r=(s.r+1)%4;s.x=s.y=0});
 $('fit').onclick=()=>commit(()=>{const s=selSlot();s.fit=!s.fit;s.z=1;s.x=s.y=0});
 const rem=()=>selSlot()&&commit(()=>{pageById(sel.page).slots[sel.i]=null;crop=false});$('rem').onclick=rem;
